@@ -127,5 +127,33 @@
   html {
     @apply font-sans;
     }
+
+  /* Slim, theme-aware native scrollbars (data grids, result panes, editors). */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+    border-radius: 9999px;
+    /* transparent border + padding-box clip = floating pill with breathing room */
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
+  }
+  /* Firefox has no ::-webkit-scrollbar; use the standard properties there.
+     Kept out of Chromium, where scrollbar-width would disable the styles above. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
+    }
+  }
 }
 @plugin "@tailwindcss/typography";
