@@ -1,17 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, CircleCheck, Database, FilePlus2, Loader2, Play, Sparkles, TriangleAlert, Upload } from "lucide-react"
+import { AlertCircle, CircleCheck, Database, FilePlus2, Loader2, Pencil, Play, Sparkles, Trash2, TriangleAlert, Upload } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import ChatPanel from "@/components/ChatPanel"
 import { DataGrid } from "@/components/DataGrid"
 import { SimetrikEditor, SqlEditor, SqlViewer } from "@/components/SimetrikEditor"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
@@ -19,6 +22,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { AgentApi, AgentApiRef, RunResultSummary } from "@/lib/ai/agent-api"
 import { getBaseSchemas, getDb, listTables, previewTable, runQuery } from "@/lib/db/client"
 import { createTableFromCsv, parseCsvFile, sanitizeIdentifier, type CsvDraft } from "@/lib/db/import-csv"
+import {
+  createDocument,
+  deleteDocument,
+  listDocuments,
+  loadEditorState,
+  saveEditorState,
+  updateDocument,
+  type SavedDocument,
+} from "@/lib/documents"
 import { compile } from "@/lib/dsl/compile"
 import { EXAMPLES } from "@/lib/dsl/examples"
 import { executePlan, type RunResult } from "@/lib/dsl/executor"
@@ -104,8 +116,15 @@ function DiagnosticRow({ d }: { d: Diagnostic }) {
 
 export default function PlaygroundPage() {
   const queryClient = useQueryClient()
-  const [source, setSource] = useState(EXAMPLES[0].source)
-  const [exampleId, setExampleId] = useState(EXAMPLES[0].id)
+  // Restore the last editor state (content + which doc/example was open).
+  const [source, setSource] = useState(() => loadEditorState()?.source ?? EXAMPLES[0].source)
+  const [selectedKey, setSelectedKey] = useState(() => {
+    const st = loadEditorState()
+    if (!st) return `ex:${EXAMPLES[0].id}`
+    if (st.key.startsWith("doc:") && !listDocuments().some((d) => `doc:${d.id}` === st.key)) return ""
+    return st.key
+  })
+  const [docs, setDocs] = useState<SavedDocument[]>(listDocuments)
   const [runResult, setRunResult] = useState<RunResult | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [tab, setTab] = useState("results")
@@ -126,12 +145,19 @@ export default function PlaygroundPage() {
   const runResultRef = useRef(runResult)
   runResultRef.current = runResult
 
+  // Single write path for edits (editor keystrokes and the agent's
+  // set_document): keeps the ref in sync, persists the editor state, and
+  // autosaves into the open document.
+  const changeSource = (next: string) => {
+    sourceRef.current = next
+    setSource(next)
+    saveEditorState({ key: selectedKey, source: next })
+    if (selectedKey.startsWith("doc:")) updateDocument(selectedKey.slice(4), { source: next })
+  }
+
   const agentApi: AgentApi = {
     getDocument: () => sourceRef.current,
-    setDocument: (next) => {
-      sourceRef.current = next
-      setSource(next)
-    },
+    setDocument: changeSource,
     getCompilation: () => {
       const schemas = schemasQuery.data
       if (!schemas) return { compiles: false, diagnostics: [], sql: null }
@@ -202,21 +228,48 @@ export default function PlaygroundPage() {
     },
   })
 
-  const selectExample = (id: string) => {
-    const ex = EXAMPLES.find((e) => e.id === id)
-    if (!ex) return
-    setExampleId(id)
-    setSource(ex.source)
+  const openKey = (key: string, nextSource: string) => {
+    setSelectedKey(key)
+    sourceRef.current = nextSource
+    setSource(nextSource)
+    saveEditorState({ key, source: nextSource })
     setRunResult(null)
     setRunError(null)
   }
 
-  // Fresh starter document; the database (including imported tables) stays as is.
+  const selectKey = (key: string) => {
+    if (key === selectedKey) return
+    if (key.startsWith("ex:")) {
+      const ex = EXAMPLES.find((e) => e.id === key.slice(3))
+      if (ex) openKey(key, ex.source)
+    } else if (key.startsWith("doc:")) {
+      // read from the store, not the docs state — it may hold a stale source
+      const doc = listDocuments().find((d) => d.id === key.slice(4))
+      if (doc) openKey(key, doc.source)
+    }
+  }
+
+  // Fresh saved document; the database (including imported tables) stays as is.
   const newDocument = () => {
-    setExampleId("")
-    setSource(newDocumentSource(schemasQuery.data))
-    setRunResult(null)
-    setRunError(null)
+    const doc = createDocument(newDocumentSource(schemasQuery.data))
+    setDocs(listDocuments())
+    openKey(`doc:${doc.id}`, doc.source)
+  }
+
+  const activeDocId = selectedKey.startsWith("doc:") ? selectedKey.slice(4) : null
+  const activeDoc = activeDocId ? docs.find((d) => d.id === activeDocId) : null
+
+  const renameActiveDoc = (name: string) => {
+    if (!activeDocId) return
+    updateDocument(activeDocId, { name })
+    setDocs(listDocuments())
+  }
+
+  const deleteActiveDoc = () => {
+    if (!activeDocId) return
+    deleteDocument(activeDocId)
+    setDocs(listDocuments())
+    openKey(`ex:${EXAMPLES[0].id}`, EXAMPLES[0].source)
   }
 
   return (
@@ -233,18 +286,39 @@ export default function PlaygroundPage() {
           >
             <FilePlus2 className="size-3.5" /> New
           </Button>
-          <Select value={exampleId} onValueChange={selectExample}>
-            <SelectTrigger className="h-8 w-[300px] text-xs">
-              <SelectValue placeholder="Load an example" />
+          <Select value={selectedKey} onValueChange={selectKey}>
+            <SelectTrigger className="h-8 w-[280px] text-xs">
+              <SelectValue placeholder="Open a document" />
             </SelectTrigger>
             <SelectContent>
-              {EXAMPLES.map((e) => (
-                <SelectItem key={e.id} value={e.id} className="text-xs">
-                  {e.title}
-                </SelectItem>
-              ))}
+              {docs.length > 0 && (
+                <SelectGroup>
+                  <SelectLabel>My documents</SelectLabel>
+                  {docs.map((d) => (
+                    <SelectItem key={d.id} value={`doc:${d.id}`} className="text-xs">
+                      {d.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+              <SelectGroup>
+                <SelectLabel>Examples</SelectLabel>
+                {EXAMPLES.map((e) => (
+                  <SelectItem key={e.id} value={`ex:${e.id}`} className="text-xs">
+                    {e.title}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </SelectContent>
           </Select>
+          {activeDoc && (
+            <DocumentMenu
+              key={activeDoc.id}
+              name={activeDoc.name}
+              onRename={renameActiveDoc}
+              onDelete={deleteActiveDoc}
+            />
+          )}
           <div className="ml-auto flex items-center gap-2">
             {compiled && (
               <button
@@ -279,7 +353,7 @@ export default function PlaygroundPage() {
           </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-hidden">
-            <SimetrikEditor value={source} onChange={setSource} />
+            <SimetrikEditor value={source} onChange={changeSource} />
           </div>
         )}
       </ResizablePanel>
@@ -370,6 +444,84 @@ export default function PlaygroundPage() {
         </>
       )}
     </ResizablePanelGroup>
+  )
+}
+
+/** Rename / delete controls for the document that is open in the editor. */
+function DocumentMenu({
+  name,
+  onRename,
+  onDelete,
+}: {
+  name: string
+  onRename: (name: string) => void
+  onDelete: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [value, setValue] = useState(name)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        if (o) {
+          setValue(name)
+          setConfirmDelete(false)
+        }
+      }}
+    >
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="sm" className="h-8 w-8 p-0" title="Rename or delete">
+          <Pencil className="size-3.5" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-3">
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const next = value.trim()
+            if (!next) return
+            onRename(next)
+            setOpen(false)
+          }}
+        >
+          <label className="text-xs text-muted-foreground" htmlFor="doc-name">
+            Document name
+          </label>
+          <input
+            id="doc-name"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            autoFocus
+            className="h-8 rounded-md border bg-transparent px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          <div className="flex items-center justify-between pt-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={cn("h-7 text-xs", confirmDelete ? "text-destructive" : "text-muted-foreground")}
+              onClick={() => {
+                if (!confirmDelete) {
+                  setConfirmDelete(true)
+                  return
+                }
+                setOpen(false)
+                onDelete()
+              }}
+            >
+              <Trash2 className="size-3.5" /> {confirmDelete ? "Really delete?" : "Delete"}
+            </Button>
+            <Button type="submit" size="sm" className="h-7 text-xs" disabled={!value.trim()}>
+              Rename
+            </Button>
+          </div>
+        </form>
+      </PopoverContent>
+    </Popover>
   )
 }
 
