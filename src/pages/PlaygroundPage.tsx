@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, CircleCheck, Database, Loader2, Play, Sparkles, TriangleAlert } from "lucide-react"
+import { AlertCircle, CircleCheck, Database, Loader2, Play, Sparkles, TriangleAlert, Upload } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import ChatPanel from "@/components/ChatPanel"
 import { DataGrid } from "@/components/DataGrid"
@@ -18,6 +18,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { AgentApi, AgentApiRef, RunResultSummary } from "@/lib/ai/agent-api"
 import { getBaseSchemas, getDb, listTables, previewTable, runQuery } from "@/lib/db/client"
+import { createTableFromCsv, parseCsvFile, sanitizeIdentifier, type CsvDraft } from "@/lib/db/import-csv"
 import { compile } from "@/lib/dsl/compile"
 import { EXAMPLES } from "@/lib/dsl/examples"
 import { executePlan, type RunResult } from "@/lib/dsl/executor"
@@ -375,8 +376,12 @@ function ResultsPanel({ run, pending }: { run: RunResult | null; pending: boolea
 }
 
 function DatabasePanel() {
+  const queryClient = useQueryClient()
   const [selected, setSelected] = useState<{ schema: string; name: string } | null>(null)
   const [sql, setSql] = useState("SELECT * FROM merchant_sales;")
+  const [draft, setDraft] = useState<CsvDraft | null>(null)
+  const [draftError, setDraftError] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const tablesQuery = useQuery({ queryKey: ["tables"], queryFn: listTables })
 
   const previewQuery = useQuery({
@@ -389,48 +394,113 @@ function DatabasePanel() {
 
   const runSql = () => {
     setSelected(null)
+    setDraft(null)
     sqlMutation.mutate(sql)
   }
+
+  const pickFile = async (file: File | undefined) => {
+    if (!file) return
+    setDraftError(null)
+    try {
+      setDraft(await parseCsvFile(file))
+      setSelected(null)
+    } catch (e) {
+      setDraft(null)
+      setDraftError((e as Error).message)
+    }
+  }
+
+  const importMutation = useMutation({
+    mutationFn: createTableFromCsv,
+    onSuccess: (_, d) => {
+      setDraft(null)
+      setDraftError(null)
+      setSelected({ schema: "public", name: d.tableName })
+      queryClient.invalidateQueries({ queryKey: ["tables"] })
+      // the new table is a source base the compiler must know about
+      queryClient.invalidateQueries({ queryKey: ["baseSchemas"] })
+    },
+    onError: (e) => setDraftError((e as Error).message),
+  })
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* ── top: tables + data ── */}
       <div className="grid min-h-0 flex-[3] grid-cols-[220px_1fr]">
-        <ScrollArea className="h-full border-r">
-          <div className="p-2">
-            {(["public", "run"] as const).map((schema) => {
-              const tables = tablesQuery.data?.filter((t) => t.schema === schema) ?? []
-              return (
-                <div key={schema} className="mb-3">
-                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    {schema === "public" ? "source bases" : "last run"}
-                  </div>
-                  {tables.length === 0 && (
-                    <div className="px-2 text-xs text-muted-foreground/60">
-                      {schema === "run" ? "run a document first" : "—"}
+        <div className="flex min-h-0 flex-col border-r">
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="p-2">
+              {(["public", "run"] as const).map((schema) => {
+                const tables = tablesQuery.data?.filter((t) => t.schema === schema) ?? []
+                return (
+                  <div key={schema} className="mb-3">
+                    <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      {schema === "public" ? "source bases" : "last run"}
                     </div>
-                  )}
-                  {tables.map((t) => (
-                    <button
-                      key={`${t.schema}.${t.name}`}
-                      type="button"
-                      onClick={() => setSelected({ schema: t.schema, name: t.name })}
-                      className={cn(
-                        "flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-xs hover:bg-muted",
-                        selected?.name === t.name && selected?.schema === t.schema && "bg-muted",
-                      )}
-                    >
-                      <span className="truncate">{t.name}</span>
-                      <span className="ml-2 text-[10px] text-muted-foreground">{t.rowCount}</span>
-                    </button>
-                  ))}
-                </div>
-              )
-            })}
+                    {tables.length === 0 && (
+                      <div className="px-2 text-xs text-muted-foreground/60">
+                        {schema === "run" ? "run a document first" : "—"}
+                      </div>
+                    )}
+                    {tables.map((t) => (
+                      <button
+                        key={`${t.schema}.${t.name}`}
+                        type="button"
+                        onClick={() => {
+                          setSelected({ schema: t.schema, name: t.name })
+                          setDraft(null)
+                        }}
+                        className={cn(
+                          "flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-xs hover:bg-muted",
+                          selected?.name === t.name && selected?.schema === t.schema && "bg-muted",
+                        )}
+                      >
+                        <span className="truncate">{t.name}</span>
+                        <span className="ml-2 text-[10px] text-muted-foreground">{t.rowCount}</span>
+                      </button>
+                    ))}
+                  </div>
+                )
+              })}
+            </div>
+          </ScrollArea>
+          <div className="shrink-0 border-t p-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => {
+                void pickFile(e.target.files?.[0])
+                e.target.value = ""
+              }}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 w-full text-xs"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload className="size-3.5" /> Import CSV
+            </Button>
           </div>
-        </ScrollArea>
+        </div>
         <div className="min-h-0 min-w-0 overflow-y-auto">
-          {selected ? (
+          {draft ? (
+            <ImportDraftPanel
+              draft={draft}
+              error={draftError}
+              pending={importMutation.isPending}
+              onChangeName={(tableName) => setDraft({ ...draft, tableName })}
+              onCancel={() => {
+                setDraft(null)
+                setDraftError(null)
+              }}
+              onCreate={() =>
+                importMutation.mutate({ ...draft, tableName: sanitizeIdentifier(draft.tableName) })
+              }
+            />
+          ) : selected ? (
             previewQuery.data ? (
               <DataGrid columns={previewQuery.data.columns} rows={previewQuery.data.rows} />
             ) : (
@@ -442,7 +512,11 @@ function DatabasePanel() {
             <div className="p-4 font-mono text-xs text-destructive">{(sqlMutation.error as Error).message}</div>
           ) : (
             <div className="p-6 text-center text-sm text-muted-foreground">
-              Pick a table on the left, or run SQL below.
+              {draftError ? (
+                <span className="text-destructive">{draftError}</span>
+              ) : (
+                "Pick a table on the left, import a CSV, or run SQL below."
+              )}
             </div>
           )}
         </div>
@@ -469,6 +543,75 @@ function DatabasePanel() {
         <div className="min-h-0 flex-1 overflow-hidden">
           <SqlEditor value={sql} onChange={setSql} onRun={runSql} />
         </div>
+      </div>
+    </div>
+  )
+}
+
+function ImportDraftPanel({
+  draft,
+  error,
+  pending,
+  onChangeName,
+  onCancel,
+  onCreate,
+}: {
+  draft: CsvDraft
+  error: string | null
+  pending: boolean
+  onChangeName: (name: string) => void
+  onCancel: () => void
+  onCreate: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-3 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Upload className="size-4 shrink-0 text-muted-foreground" />
+        <span className="text-sm font-medium">Import {draft.fileName}</span>
+        <span className="text-xs text-muted-foreground">
+          {draft.rows.length} row{draft.rows.length === 1 ? "" : "s"} · {draft.columns.length} column
+          {draft.columns.length === 1 ? "" : "s"}
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={pending} onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button size="sm" className="h-7 text-xs" disabled={pending || !draft.tableName.trim()} onClick={onCreate}>
+            {pending ? <Loader2 className="size-3.5 animate-spin" /> : <CircleCheck className="size-3.5" />}
+            Create table
+          </Button>
+        </div>
+      </div>
+
+      <label className="flex items-center gap-2 text-xs">
+        <span className="text-muted-foreground">Table name</span>
+        <input
+          value={draft.tableName}
+          onChange={(e) => onChangeName(e.target.value)}
+          className="h-7 w-56 rounded-md border bg-transparent px-2 font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        />
+      </label>
+
+      {error && <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</div>}
+
+      <div className="flex flex-wrap gap-1.5">
+        {draft.columns.map((c) => (
+          <Badge key={c.name} variant="outline" className="gap-1 font-mono text-[10px]">
+            {c.name}
+            <span className="text-muted-foreground">{c.type}</span>
+          </Badge>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        skt_id, skt_created_at and skt_updated_at are added automatically so the table can be used
+        as an @base in documents.
+      </p>
+
+      <div className="rounded-lg border">
+        <div className="border-b bg-muted/40 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+          preview · first {Math.min(draft.rows.length, 20)} rows
+        </div>
+        <DataGrid columns={draft.columns.map((c) => c.name)} rows={draft.rows.slice(0, 20)} />
       </div>
     </div>
   )
