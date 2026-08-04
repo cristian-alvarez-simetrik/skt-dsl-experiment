@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, CircleCheck, Database, Loader2, Play, Sparkles, TriangleAlert, Upload } from "lucide-react"
+import { AlertCircle, CircleCheck, Database, FilePlus2, Loader2, Play, Sparkles, TriangleAlert, Upload } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import ChatPanel from "@/components/ChatPanel"
 import { DataGrid } from "@/components/DataGrid"
@@ -22,7 +22,7 @@ import { createTableFromCsv, parseCsvFile, sanitizeIdentifier, type CsvDraft } f
 import { compile } from "@/lib/dsl/compile"
 import { EXAMPLES } from "@/lib/dsl/examples"
 import { executePlan, type RunResult } from "@/lib/dsl/executor"
-import type { Diagnostic } from "@/lib/dsl/types"
+import type { BaseSchemas, Diagnostic } from "@/lib/dsl/types"
 import { cn } from "@/lib/utils"
 
 const CHAT_OPEN_KEY = "simetrik-playground:chat-open"
@@ -46,6 +46,38 @@ function summarizeRun(run: RunResult): RunResultSummary {
       })),
     })),
   }
+}
+
+/**
+ * Starter document for the New button: built from a real table in the current
+ * database (imported CSVs included) so it compiles and runs immediately.
+ */
+function newDocumentSource(schemas: BaseSchemas | undefined): string {
+  const bases = Object.keys(schemas ?? {})
+  const base = bases.includes("merchant_sales") ? "merchant_sales" : (bases[0] ?? "merchant_sales")
+  const cols = (schemas?.[base] ?? [])
+    .filter((c) => !c.column.startsWith("skt_"))
+    .slice(0, 3)
+    .map((c) => `#${c.column}`)
+  const take = cols.length > 0 ? cols.join(", ") : "#reference, #amount"
+  return `Language: en
+Dataset: New document
+Version: 1
+Catalogue: v1
+Built from: @${base} v1
+Purpose: Describe what this document verifies.
+
+
+Trigger
+
+  1. Every time @${base} is updated.
+
+
+Rules
+
+  1. From @${base} take the columns {${take}}.
+     Call it @base.
+`
 }
 
 function DiagnosticRow({ d }: { d: Diagnostic }) {
@@ -179,11 +211,28 @@ export default function PlaygroundPage() {
     setRunError(null)
   }
 
+  // Fresh starter document; the database (including imported tables) stays as is.
+  const newDocument = () => {
+    setExampleId("")
+    setSource(newDocumentSource(schemasQuery.data))
+    setRunResult(null)
+    setRunError(null)
+  }
+
   return (
     <ResizablePanelGroup orientation="horizontal" className="h-full">
       {/* ── editor ── */}
       <ResizablePanel defaultSize="50%" minSize="25%" className="flex min-h-0 flex-col">
         <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8"
+            disabled={schemasQuery.isPending}
+            onClick={newDocument}
+          >
+            <FilePlus2 className="size-3.5" /> New
+          </Button>
           <Select value={exampleId} onValueChange={selectExample}>
             <SelectTrigger className="h-8 w-[300px] text-xs">
               <SelectValue placeholder="Load an example" />
