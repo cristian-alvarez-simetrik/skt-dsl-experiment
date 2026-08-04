@@ -1,0 +1,11 @@
+reference,amount,movement_date,posted_at,description,is_reversal
+PAY-1024,150000.00,2026-08-02,2026-08-02T06:11:00Z,Card settlement,false
+PAY-1025,90000.00,2026-08-02,2026-08-02T06:12:00Z,Card settlement,false
+PAY-1026,55000.00,2026-08-03,2026-08-03T06:11:00Z,Card settlement minus rounding,false
+PAY-1099,12000.00,2026-08-03,2026-08-03T06:12:00Z,Settled despite cancellation,false
+PAY-2001,20000.00,2026-08-03,2026-08-03T06:13:00Z,First duplicate reference,false
+PAY-2001,20000.00,2026-08-03,2026-08-03T06:14:00Z,Second duplicate reference,false
+PAY-2001,-20000.00,2026-08-04,2026-08-04T08:00:00Z,Chargeback,true
+PAY-3000,75500.25,2026-08-04,2026-08-04T09:30:00Z,No merchant counterpart,false
+PAY-3001,1200.00,2026-08-04,,Pending posting,false
+,5000.00,2026-08-04,2026-08-04T10:00:00Z,Reference missing,false
