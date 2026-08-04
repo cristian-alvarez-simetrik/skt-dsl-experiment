@@ -5,6 +5,7 @@ import { DataGrid } from "@/components/DataGrid"
 import { SimetrikEditor, SqlEditor, SqlViewer } from "@/components/SimetrikEditor"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
@@ -89,9 +90,9 @@ export default function PlaygroundPage() {
   }
 
   return (
-    <div className="grid h-full grid-cols-1 lg:grid-cols-2">
+    <ResizablePanelGroup orientation="horizontal" className="h-full">
       {/* ── editor ── */}
-      <section className="flex min-h-0 flex-col border-r">
+      <ResizablePanel defaultSize="50%" minSize="25%" className="flex min-h-0 flex-col">
         <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
           <Select value={exampleId} onValueChange={selectExample}>
             <SelectTrigger className="h-8 w-[300px] text-xs">
@@ -142,10 +143,12 @@ export default function PlaygroundPage() {
             <SimetrikEditor value={source} onChange={setSource} />
           </div>
         )}
-      </section>
+      </ResizablePanel>
+
+      <ResizableHandle />
 
       {/* ── output ── */}
-      <section className="flex min-h-0 flex-col">
+      <ResizablePanel defaultSize="50%" minSize="25%" className="flex min-h-0 flex-col">
         <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
           <div className="shrink-0 border-b px-3 py-2">
             <TabsList className="h-8">
@@ -203,8 +206,8 @@ export default function PlaygroundPage() {
             <DatabasePanel />
           </TabsContent>
         </Tabs>
-      </section>
-    </div>
+      </ResizablePanel>
+    </ResizablePanelGroup>
   )
 }
 
