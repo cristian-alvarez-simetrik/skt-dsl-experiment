@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, CircleCheck, Database, Loader2, Play, TriangleAlert } from "lucide-react"
-import { useMemo, useState } from "react"
+import { AlertCircle, CircleCheck, Database, Loader2, Play, Sparkles, TriangleAlert } from "lucide-react"
+import { useMemo, useRef, useState } from "react"
+import ChatPanel from "@/components/ChatPanel"
 import { DataGrid } from "@/components/DataGrid"
 import { SimetrikEditor, SqlEditor, SqlViewer } from "@/components/SimetrikEditor"
 import { Badge } from "@/components/ui/badge"
@@ -15,12 +16,36 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { AgentApi, AgentApiRef, RunResultSummary } from "@/lib/ai/agent-api"
 import { getBaseSchemas, getDb, listTables, previewTable, runQuery } from "@/lib/db/client"
 import { compile } from "@/lib/dsl/compile"
 import { EXAMPLES } from "@/lib/dsl/examples"
 import { executePlan, type RunResult } from "@/lib/dsl/executor"
 import type { Diagnostic } from "@/lib/dsl/types"
 import { cn } from "@/lib/utils"
+
+const CHAT_OPEN_KEY = "simetrik-playground:chat-open"
+const AGENT_PREVIEW_ROWS = 20
+
+/** Shrinks a run result to a per-port preview sized for a model context. */
+function summarizeRun(run: RunResult): RunResultSummary {
+  return {
+    ms: run.ms,
+    steps: run.steps.map((step) => ({
+      n: step.n,
+      op: step.op,
+      title: step.title,
+      ports: step.ports.map((port) => ({
+        name: port.name,
+        table: port.table,
+        rowCount: port.rowCount,
+        columns: port.columns,
+        rows: port.rows.slice(0, AGENT_PREVIEW_ROWS),
+        truncated: port.rowCount > AGENT_PREVIEW_ROWS,
+      })),
+    })),
+  }
+}
 
 function DiagnosticRow({ d }: { d: Diagnostic }) {
   const icon =
@@ -51,6 +76,7 @@ export default function PlaygroundPage() {
   const [runResult, setRunResult] = useState<RunResult | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [tab, setTab] = useState("results")
+  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem(CHAT_OPEN_KEY) === "1")
 
   const schemasQuery = useQuery({ queryKey: ["baseSchemas"], queryFn: getBaseSchemas })
 
@@ -58,6 +84,69 @@ export default function PlaygroundPage() {
     if (!schemasQuery.data) return null
     return compile(source, schemasQuery.data)
   }, [source, schemasQuery.data])
+
+  // sourceRef is written synchronously by the agent's set_document so a
+  // get_compilation/run_document that follows in the same agent turn never
+  // races React's re-render.
+  const sourceRef = useRef(source)
+  sourceRef.current = source
+  const runResultRef = useRef(runResult)
+  runResultRef.current = runResult
+
+  const agentApi: AgentApi = {
+    getDocument: () => sourceRef.current,
+    setDocument: (next) => {
+      sourceRef.current = next
+      setSource(next)
+    },
+    getCompilation: () => {
+      const schemas = schemasQuery.data
+      if (!schemas) return { compiles: false, diagnostics: [], sql: null }
+      const c = compile(sourceRef.current, schemas)
+      return {
+        compiles: Boolean(c.plan),
+        diagnostics: c.diagnostics,
+        sql: c.plan?.sqlText ?? null,
+      }
+    },
+    getRunResults: () => (runResultRef.current ? summarizeRun(runResultRef.current) : null),
+    runDocument: async () => {
+      const schemas = schemasQuery.data
+      if (!schemas) throw new Error("The database is still starting — try again in a moment.")
+      const c = compile(sourceRef.current, schemas)
+      if (!c.plan) {
+        const errors = c.diagnostics
+          .filter((d) => d.severity === "error")
+          .map((d) => d.message)
+          .join("; ")
+        throw new Error(`The document does not compile: ${errors}`)
+      }
+      const db = await getDb()
+      const res = await executePlan(db, c.plan)
+      setRunResult(res)
+      setRunError(null)
+      setTab("results")
+      queryClient.invalidateQueries({ queryKey: ["tables"] })
+      return summarizeRun(res)
+    },
+    queryDatabase: async (sql) => {
+      const out = await runQuery(sql)
+      return {
+        columns: out.columns,
+        rows: out.rows.slice(0, 50),
+        rowCount: out.rowCount,
+        truncated: out.rowCount > 50,
+      }
+    },
+    listTables: () => listTables(),
+  }
+  const agentApiRef = useRef<AgentApi>(agentApi)
+  agentApiRef.current = agentApi
+
+  const toggleChat = (open: boolean) => {
+    setChatOpen(open)
+    localStorage.setItem(CHAT_OPEN_KEY, open ? "1" : "0")
+  }
 
   const errors = compiled?.diagnostics.filter((d) => d.severity === "error") ?? []
   const warnings = compiled?.diagnostics.filter((d) => d.severity !== "error") ?? []
@@ -150,7 +239,7 @@ export default function PlaygroundPage() {
       {/* ── output ── */}
       <ResizablePanel defaultSize="50%" minSize="25%" className="flex min-h-0 flex-col">
         <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
-          <div className="shrink-0 border-b px-3 py-2">
+          <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
             <TabsList className="h-8">
               <TabsTrigger value="results" className="text-xs">Results</TabsTrigger>
               <TabsTrigger value="sql" className="text-xs">Compiled SQL</TabsTrigger>
@@ -166,6 +255,16 @@ export default function PlaygroundPage() {
                 <Database className="size-3.5" /> Database
               </TabsTrigger>
             </TabsList>
+            {!chatOpen && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto h-8"
+                onClick={() => toggleChat(true)}
+              >
+                <Sparkles className="size-3.5 text-violet-400" /> Assistant
+              </Button>
+            )}
           </div>
 
           <TabsContent value="results" className="min-h-0 flex-1">
@@ -207,6 +306,19 @@ export default function PlaygroundPage() {
           </TabsContent>
         </Tabs>
       </ResizablePanel>
+
+      {/* ── assistant ── */}
+      {chatOpen && (
+        <>
+          <ResizableHandle />
+          <ResizablePanel defaultSize="28%" minSize="20%" className="flex min-h-0 flex-col">
+            <ChatPanel
+              agentApiRef={agentApiRef as AgentApiRef}
+              onClose={() => toggleChat(false)}
+            />
+          </ResizablePanel>
+        </>
+      )}
     </ResizablePanelGroup>
   )
 }
