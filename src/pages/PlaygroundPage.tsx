@@ -339,7 +339,10 @@ function ResultsPanel({ run, pending }: { run: RunResult | null; pending: boolea
       </div>
     )
   return (
-    <ScrollArea className="h-full">
+    // Native overflow container instead of ScrollArea: Radix's viewport wraps
+    // content in a display:table div that grows past the panel width, which
+    // defeats the DataGrid's own horizontal scrolling and clips wide tables.
+    <div className="h-full overflow-y-auto">
       <div className="space-y-4 p-3">
         <div className="text-xs text-muted-foreground">ran in {run.ms.toFixed(0)} ms</div>
         {run.steps.map((step) => (
@@ -367,7 +370,7 @@ function ResultsPanel({ run, pending }: { run: RunResult | null; pending: boolea
           </div>
         ))}
       </div>
-    </ScrollArea>
+    </div>
   )
 }
 
@@ -426,7 +429,7 @@ function DatabasePanel() {
             })}
           </div>
         </ScrollArea>
-        <ScrollArea className="min-h-0">
+        <div className="min-h-0 min-w-0 overflow-y-auto">
           {selected ? (
             previewQuery.data ? (
               <DataGrid columns={previewQuery.data.columns} rows={previewQuery.data.rows} />
@@ -442,7 +445,7 @@ function DatabasePanel() {
               Pick a table on the left, or run SQL below.
             </div>
           )}
-        </ScrollArea>
+        </div>
       </div>
 
       {/* ── bottom: SQL console ── */}
