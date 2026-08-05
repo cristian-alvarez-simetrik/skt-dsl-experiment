@@ -5,6 +5,7 @@ import {
   ChevronRight,
   CircleAlert,
   ExternalLink,
+  FileCode2,
   KeyRound,
   Loader2,
   Send,
@@ -38,6 +39,7 @@ import {
 } from "@/lib/ai/api-key-store"
 import { createPlaygroundTools } from "@/lib/ai/tools"
 import { createChatTransport } from "@/lib/ai/transport"
+import { decodeMessageText, encodeMessageText, refRange, type CodeReference } from "@/lib/code-ref"
 import { cn } from "@/lib/utils"
 
 // In-memory conversation store: survives closing/reopening the panel within
@@ -73,9 +75,16 @@ function toolDetail(name: string, input: unknown): string | null {
 export default function ChatPanel({
   agentApiRef,
   onClose,
+  pendingRefs,
+  onRemoveRef,
+  onClearRefs,
 }: {
   agentApiRef: AgentApiRef
   onClose: () => void
+  /** Editor selections queued by "Add to chat", attached to the next message. */
+  pendingRefs: CodeReference[]
+  onRemoveRef: (id: string) => void
+  onClearRefs: () => void
 }) {
   // undefined = still checking, false = no key stored, true = ready
   const [hasKey, setHasKey] = useState<boolean | undefined>(undefined)
@@ -97,6 +106,9 @@ export default function ChatPanel({
           agentApiRef={agentApiRef}
           onClose={onClose}
           onKeyForgotten={() => setHasKey(false)}
+          pendingRefs={pendingRefs}
+          onRemoveRef={onRemoveRef}
+          onClearRefs={onClearRefs}
         />
       ) : (
         <>
@@ -203,10 +215,16 @@ function ChatBody({
   agentApiRef,
   onClose,
   onKeyForgotten,
+  pendingRefs,
+  onRemoveRef,
+  onClearRefs,
 }: {
   agentApiRef: AgentApiRef
   onClose: () => void
   onKeyForgotten: () => void
+  pendingRefs: CodeReference[]
+  onRemoveRef: (id: string) => void
+  onClearRefs: () => void
 }) {
   const [model, setModel] = useState(getStoredModel)
   const modelRef = useRef(model)
@@ -254,9 +272,10 @@ function ChatBody({
 
   const send = () => {
     const text = input.trim()
-    if (!text || busy) return
+    if ((!text && pendingRefs.length === 0) || busy) return
     setInput("")
-    void sendMessage({ text })
+    onClearRefs()
+    void sendMessage({ text: encodeMessageText(pendingRefs, text) })
   }
 
   const changeModel = (value: string) => {
@@ -333,6 +352,30 @@ function ChatBody({
 
       <div className="shrink-0 border-t p-3">
         <div className="flex flex-col gap-2 rounded-lg border bg-background p-2 focus-within:ring-1 focus-within:ring-ring">
+          {pendingRefs.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {pendingRefs.map((r) => (
+                <span
+                  key={r.id}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 text-[11px] text-violet-700 dark:text-violet-300"
+                  title={r.code}
+                >
+                  <FileCode2 className="size-3 shrink-0" />
+                  <span className="truncate font-mono">
+                    {r.docName} · {refRange(r)}
+                  </span>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-sm opacity-70 hover:opacity-100"
+                    onClick={() => onRemoveRef(r.id)}
+                    title="Remove reference"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <Textarea
             placeholder="Ask the assistant…"
             value={input}
@@ -351,7 +394,13 @@ function ChatBody({
                 <Square className="size-3.5" />
               </Button>
             ) : (
-              <Button size="icon" className="size-7" disabled={!input.trim()} onClick={send} title="Send">
+              <Button
+                size="icon"
+                className="size-7"
+                disabled={!input.trim() && pendingRefs.length === 0}
+                onClick={send}
+                title="Send"
+              >
                 <Send className="size-3.5" />
               </Button>
             )}
@@ -364,12 +413,33 @@ function ChatBody({
 
 function MessageRow({ message }: { message: UIMessage }) {
   if (message.role === "user") {
-    const text = message.parts
+    const raw = message.parts
       .map((p) => (p.type === "text" ? p.text : ""))
       .join("")
+    const { refs, text } = decodeMessageText(raw)
     return (
-      <div className="ml-8 self-end rounded-lg bg-primary px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground">
-        {text}
+      <div className="ml-8 flex max-w-full flex-col items-end gap-1 self-end">
+        {refs.map((r, i) => (
+          <div
+            key={i}
+            className="max-w-full rounded-md border border-violet-500/40 bg-violet-500/10 px-2 py-1.5 text-left"
+          >
+            <div className="flex items-center gap-1 font-mono text-[10px] font-medium text-violet-700 dark:text-violet-300">
+              <FileCode2 className="size-3 shrink-0" />
+              <span className="truncate">
+                {r.docName} · {r.range}
+              </span>
+            </div>
+            <pre className="mt-1 max-h-28 overflow-auto font-mono text-[11px] whitespace-pre-wrap text-foreground/90">
+              {r.code}
+            </pre>
+          </div>
+        ))}
+        {text && (
+          <div className="rounded-lg bg-primary px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground">
+            {text}
+          </div>
+        )}
       </div>
     )
   }

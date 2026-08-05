@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { AgentApi, AgentApiRef, DocumentInfo, RunResultSummary } from "@/lib/ai/agent-api"
+import type { CodeReference, EditorSelection } from "@/lib/code-ref"
 import { getBaseSchemas, getDb, listTables, previewTable, resetDb, runQuery } from "@/lib/db/client"
 import { createTableFromCsv, parseCsvFile, sanitizeIdentifier, type CsvDraft } from "@/lib/db/import-csv"
 import {
@@ -129,6 +130,8 @@ export default function PlaygroundPage() {
   const [runError, setRunError] = useState<string | null>(null)
   const [tab, setTab] = useState("results")
   const [chatOpen, setChatOpen] = useState(() => localStorage.getItem(CHAT_OPEN_KEY) === "1")
+  // Editor selections queued as context chips for the next chat message.
+  const [chatRefs, setChatRefs] = useState<CodeReference[]>([])
 
   const schemasQuery = useQuery({ queryKey: ["baseSchemas"], queryFn: getBaseSchemas })
 
@@ -249,6 +252,13 @@ export default function PlaygroundPage() {
   const toggleChat = (open: boolean) => {
     setChatOpen(open)
     localStorage.setItem(CHAT_OPEN_KEY, open ? "1" : "0")
+  }
+
+  // "Add to chat" in the editor: queue the selection and make sure the chat is visible.
+  const addSelectionToChat = (sel: EditorSelection) => {
+    const ref: CodeReference = { id: crypto.randomUUID(), docName: activeDocumentInfo().name, ...sel }
+    setChatRefs((prev) => [...prev, ref])
+    toggleChat(true)
   }
 
   const errors = compiled?.diagnostics.filter((d) => d.severity === "error") ?? []
@@ -398,7 +408,7 @@ export default function PlaygroundPage() {
           </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-hidden">
-            <SimetrikEditor value={source} onChange={changeSource} />
+            <SimetrikEditor value={source} onChange={changeSource} onAddToChat={addSelectionToChat} />
           </div>
         )}
       </ResizablePanel>
@@ -484,6 +494,9 @@ export default function PlaygroundPage() {
             <ChatPanel
               agentApiRef={agentApiRef as AgentApiRef}
               onClose={() => toggleChat(false)}
+              pendingRefs={chatRefs}
+              onRemoveRef={(id) => setChatRefs((prev) => prev.filter((r) => r.id !== id))}
+              onClearRefs={() => setChatRefs([])}
             />
           </ResizablePanel>
         </>
