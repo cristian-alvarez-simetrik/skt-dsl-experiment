@@ -37,19 +37,19 @@ export function listDocuments(): SavedDocument[] {
   return readDocs()
 }
 
-function untitledName(docs: SavedDocument[]): string {
+function dedupeName(docs: SavedDocument[], want: string): string {
   const taken = new Set(docs.map((d) => d.name))
-  if (!taken.has("Untitled")) return "Untitled"
+  if (!taken.has(want)) return want
   let n = 2
-  while (taken.has(`Untitled ${n}`)) n++
-  return `Untitled ${n}`
+  while (taken.has(`${want} ${n}`)) n++
+  return `${want} ${n}`
 }
 
-export function createDocument(source: string): SavedDocument {
+export function createDocument(source: string, name = "Untitled"): SavedDocument {
   const docs = readDocs()
   const doc: SavedDocument = {
     id: crypto.randomUUID(),
-    name: untitledName(docs),
+    name: dedupeName(docs, name.trim() || "Untitled"),
     source,
     updatedAt: Date.now(),
   }

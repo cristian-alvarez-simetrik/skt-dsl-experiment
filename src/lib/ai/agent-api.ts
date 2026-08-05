@@ -29,11 +29,32 @@ export interface CompilationSummary {
   sql: string | null
 }
 
+/** Which document the editor is showing. */
+export interface DocumentInfo {
+  id: string | null
+  name: string
+  kind: "saved" | "example" | "scratch"
+}
+
+export interface DocumentList {
+  active: DocumentInfo
+  saved: { id: string; name: string }[]
+  examples: { id: string; title: string; description: string }[]
+}
+
 export interface AgentApi {
   /** Current DSL source in the editor. */
   getDocument(): string
   /** Replace the DSL source in the editor. */
   setDocument(source: string): void
+  /** Which document (saved / example / scratch) is open in the editor. */
+  getActiveDocument(): DocumentInfo
+  /** Saved documents + built-in examples, and which one is active. */
+  listDocuments(): DocumentList
+  /** Create a new saved document (optionally named / with source) and open it. */
+  createDocument(opts: { name?: string; source?: string }): DocumentInfo
+  /** Open a saved document or example by id or name. */
+  openDocument(ref: string): DocumentInfo
   /** Live compilation of the editor contents: diagnostics + compiled SQL. */
   getCompilation(): CompilationSummary
   /** Result of the last run, or null if nothing has been run yet. */

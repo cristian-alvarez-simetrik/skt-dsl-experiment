@@ -19,7 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import type { AgentApi, AgentApiRef, RunResultSummary } from "@/lib/ai/agent-api"
+import type { AgentApi, AgentApiRef, DocumentInfo, RunResultSummary } from "@/lib/ai/agent-api"
 import { getBaseSchemas, getDb, listTables, previewTable, resetDb, runQuery } from "@/lib/db/client"
 import { createTableFromCsv, parseCsvFile, sanitizeIdentifier, type CsvDraft } from "@/lib/db/import-csv"
 import {
@@ -142,6 +142,8 @@ export default function PlaygroundPage() {
   // races React's re-render.
   const sourceRef = useRef(source)
   sourceRef.current = source
+  const selectedKeyRef = useRef(selectedKey)
+  selectedKeyRef.current = selectedKey
   const runResultRef = useRef(runResult)
   runResultRef.current = runResult
 
@@ -149,15 +151,57 @@ export default function PlaygroundPage() {
   // set_document): keeps the ref in sync, persists the editor state, and
   // autosaves into the open document.
   const changeSource = (next: string) => {
+    const key = selectedKeyRef.current
     sourceRef.current = next
     setSource(next)
-    saveEditorState({ key: selectedKey, source: next })
-    if (selectedKey.startsWith("doc:")) updateDocument(selectedKey.slice(4), { source: next })
+    saveEditorState({ key, source: next })
+    if (key.startsWith("doc:")) updateDocument(key.slice(4), { source: next })
+  }
+
+  /** What the editor is showing right now (reads refs, safe mid-agent-turn). */
+  const activeDocumentInfo = (): DocumentInfo => {
+    const key = selectedKeyRef.current
+    if (key.startsWith("doc:")) {
+      const d = listDocuments().find((d) => d.id === key.slice(4))
+      if (d) return { id: d.id, name: d.name, kind: "saved" }
+    }
+    if (key.startsWith("ex:")) {
+      const e = EXAMPLES.find((e) => e.id === key.slice(3))
+      if (e) return { id: e.id, name: e.title, kind: "example" }
+    }
+    return { id: null, name: "unsaved scratch", kind: "scratch" }
   }
 
   const agentApi: AgentApi = {
     getDocument: () => sourceRef.current,
     setDocument: changeSource,
+    getActiveDocument: activeDocumentInfo,
+    listDocuments: () => ({
+      active: activeDocumentInfo(),
+      saved: listDocuments().map((d) => ({ id: d.id, name: d.name })),
+      examples: EXAMPLES.map((e) => ({ id: e.id, title: e.title, description: e.description })),
+    }),
+    createDocument: ({ name, source: src }) => {
+      const doc = createDocument(src ?? newDocumentSource(schemasQuery.data), name)
+      setDocs(listDocuments())
+      openKey(`doc:${doc.id}`, doc.source)
+      return { id: doc.id, name: doc.name, kind: "saved" }
+    },
+    openDocument: (ref) => {
+      const doc = listDocuments().find(
+        (d) => d.id === ref || d.name.toLowerCase() === ref.toLowerCase(),
+      )
+      if (doc) {
+        openKey(`doc:${doc.id}`, doc.source)
+        return { id: doc.id, name: doc.name, kind: "saved" }
+      }
+      const ex = EXAMPLES.find((e) => e.id === ref || e.title.toLowerCase() === ref.toLowerCase())
+      if (ex) {
+        openKey(`ex:${ex.id}`, ex.source)
+        return { id: ex.id, name: ex.title, kind: "example" }
+      }
+      throw new Error(`No saved document or example matches "${ref}" — call list_documents to see what exists.`)
+    },
     getCompilation: () => {
       const schemas = schemasQuery.data
       if (!schemas) return { compiles: false, diagnostics: [], sql: null }
@@ -229,6 +273,7 @@ export default function PlaygroundPage() {
   })
 
   const openKey = (key: string, nextSource: string) => {
+    selectedKeyRef.current = key
     setSelectedKey(key)
     sourceRef.current = nextSource
     setSource(nextSource)

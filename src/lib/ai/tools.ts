@@ -25,9 +25,35 @@ export function createPlaygroundTools(apiRef: AgentApiRef) {
   return {
     get_document: tool({
       description:
-        "Read the Simetrik Language document currently in the editor. Call this before proposing or applying any change.",
+        "Read the Simetrik Language document currently in the editor, plus which document it is (a saved document, a built-in example, or unsaved scratch). Call this before proposing or applying any change.",
       inputSchema: z.object({}),
-      execute: async () => ({ source: api().getDocument() }),
+      execute: async () => ({ source: api().getDocument(), document: api().getActiveDocument() }),
+    }),
+
+    list_documents: tool({
+      description:
+        "List the user's saved documents and the built-in examples, and which one is open in the editor right now.",
+      inputSchema: z.object({}),
+      execute: async () => api().listDocuments(),
+    }),
+
+    create_document: tool({
+      description:
+        "Create a new saved document and open it in the editor. It runs in the same environment — every table in the database stays available. Omit source to get a minimal starter document; when you provide source, check get_compilation afterwards. Names are deduplicated automatically.",
+      inputSchema: z.object({
+        name: z.string().optional().describe("Document name; defaults to Untitled"),
+        source: z.string().optional().describe("Full DSL source; defaults to a starter document"),
+      }),
+      execute: async ({ name, source }) => api().createDocument({ name, source }),
+    }),
+
+    open_document: tool({
+      description:
+        "Open a saved document or a built-in example in the editor, by id or by name/title. Use list_documents to see what exists.",
+      inputSchema: z.object({
+        ref: z.string().describe("Document id, document name, example id or example title"),
+      }),
+      execute: async ({ ref }) => api().openDocument(ref),
     }),
 
     set_document: tool({
