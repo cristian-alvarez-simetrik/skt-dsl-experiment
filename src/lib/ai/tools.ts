@@ -4,6 +4,17 @@ import { DOCS_MARKDOWN } from "@/lib/docs"
 import type { AgentApiRef } from "./agent-api"
 
 /**
+ * PGlite returns Date objects for timestamp/date columns. Tool outputs go
+ * into the chat history, and the AI SDK validates that history as plain JSON
+ * on every subsequent model call — a Date instance fails the ModelMessage
+ * schema and kills the conversation. Round-trip through JSON so Dates become
+ * ISO strings before they ever enter a message.
+ */
+function toJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value ?? null)) as T
+}
+
+/**
  * Playground tools for the chat agent. Created once per panel mount; every
  * call goes through apiRef.current, which PlaygroundPage rebuilds each
  * render, so the tools always see the live editor/run state.
@@ -35,35 +46,35 @@ export function createPlaygroundTools(apiRef: AgentApiRef) {
       description:
         "Get the live compilation of the editor document: whether it compiles, the list of problems (errors and warnings), and the generated SQL when it compiles.",
       inputSchema: z.object({}),
-      execute: async () => api().getCompilation(),
+      execute: async () => toJson(api().getCompilation()),
     }),
 
     run_document: tool({
       description:
         "Compile and execute the current editor document against the in-browser database — same as the user pressing Run. Returns per-step output ports with row counts and truncated row previews. Fails if the document does not compile.",
       inputSchema: z.object({}),
-      execute: async () => api().runDocument(),
+      execute: async () => toJson(await api().runDocument()),
     }),
 
     get_run_results: tool({
       description:
         "Read the results of the last run (per-step output ports with row counts and truncated row previews), or null if nothing has been run yet.",
       inputSchema: z.object({}),
-      execute: async () => api().getRunResults(),
+      execute: async () => toJson(api().getRunResults()),
     }),
 
     query_database: tool({
       description:
         "Run a SQL statement directly against the in-browser PGlite database, e.g. to inspect source tables or verify run outputs. Source bases live in the public schema; the last run's step outputs live in the run schema (run.s1, run.s2_matched, …). Results are capped at 50 rows.",
       inputSchema: z.object({ sql: z.string() }),
-      execute: async ({ sql }) => api().queryDatabase(sql),
+      execute: async ({ sql }) => toJson(await api().queryDatabase(sql)),
     }),
 
     list_tables: tool({
       description:
         "List every table in the database with its schema and row count. public = seeded source bases, run = outputs of the last run.",
       inputSchema: z.object({}),
-      execute: async () => ({ tables: await api().listTables() }),
+      execute: async () => toJson({ tables: await api().listTables() }),
     }),
 
     read_documentation: tool({

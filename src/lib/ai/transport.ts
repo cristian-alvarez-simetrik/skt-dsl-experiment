@@ -35,10 +35,14 @@ export function createChatTransport(opts: ChatTransportOptions): ChatTransport<U
       // ToolSet cast: TS rejects the precisely-typed tool map on the loose
       // Tool<unknown, unknown> index signature.
       const tools = opts.tools as unknown as ToolSet
+      // Safety net: any non-JSON value that slipped into the history (e.g. a
+      // Date in a tool output) fails the ModelMessage schema check inside
+      // streamText and permanently breaks the conversation.
+      const jsonSafeMessages = JSON.parse(JSON.stringify(messages)) as UIMessage[]
       const result = streamText({
         model: openai(opts.getModel()),
         system: SYSTEM_PROMPT,
-        messages: await convertToModelMessages(messages, { tools }),
+        messages: await convertToModelMessages(jsonSafeMessages, { tools }),
         tools,
         stopWhen: isStepCount(20),
         abortSignal,
