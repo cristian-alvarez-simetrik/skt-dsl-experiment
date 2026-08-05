@@ -42,9 +42,55 @@ import { createChatTransport } from "@/lib/ai/transport"
 import { decodeMessageText, encodeMessageText, refRange, type CodeReference } from "@/lib/code-ref"
 import { cn } from "@/lib/utils"
 
-// In-memory conversation store: survives closing/reopening the panel within
-// the same page load.
-let savedMessages: UIMessage[] = []
+// Conversation store: kept in memory for panel close/reopen and persisted to
+// localStorage so the chat survives page reloads.
+const CHAT_STORAGE_KEY = "simetrik-playground:chat"
+
+/**
+ * Drop tool parts that never finished (e.g. the page was reloaded mid-stream):
+ * an unfinished tool call in the history breaks the next model request.
+ */
+function sanitizeStoredMessages(messages: UIMessage[]): UIMessage[] {
+  return messages
+    .map((m) => ({
+      ...m,
+      parts: m.parts.filter((p) => {
+        if (p.type.startsWith("tool-") || p.type === "dynamic-tool") {
+          const state = (p as { state?: string }).state
+          return state === "output-available" || state === "output-error"
+        }
+        return true
+      }),
+    }))
+    .filter((m) => m.parts.length > 0)
+}
+
+function loadSavedMessages(): UIMessage[] {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY)
+    return raw ? sanitizeStoredMessages(JSON.parse(raw) as UIMessage[]) : []
+  } catch {
+    return []
+  }
+}
+
+function persistMessages(messages: UIMessage[]) {
+  try {
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages))
+  } catch {
+    // Quota exceeded: keep only the most recent half of the conversation.
+    try {
+      localStorage.setItem(
+        CHAT_STORAGE_KEY,
+        JSON.stringify(messages.slice(-Math.ceil(messages.length / 2))),
+      )
+    } catch {
+      // storage unavailable — the in-memory copy still works for this page load
+    }
+  }
+}
+
+let savedMessages: UIMessage[] = loadSavedMessages()
 
 // Human-readable activity labels for tool calls, so the chat reads as what
 // the agent is doing rather than internal tool names.
@@ -249,19 +295,17 @@ function ChatBody({
     messages: savedMessages,
     onFinish: ({ messages: finished }) => {
       savedMessages = finished
+      persistMessages(finished)
     },
   })
 
-  // Keep the in-memory store fresh so closing the panel mid-stream (or after
-  // an error) doesn't lose the exchange.
-  const messagesRef = useRef(messages)
-  messagesRef.current = messages
-  useEffect(
-    () => () => {
-      savedMessages = messagesRef.current
-    },
-    [],
-  )
+  // Keep the store fresh on every change (debounced for streaming) so neither
+  // closing the panel nor reloading the page mid-stream loses the exchange.
+  useEffect(() => {
+    savedMessages = messages
+    const t = setTimeout(() => persistMessages(messages), 400)
+    return () => clearTimeout(t)
+  }, [messages])
 
   const bottomRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -286,6 +330,7 @@ function ChatBody({
   const clearChat = () => {
     savedMessages = []
     setMessages([])
+    localStorage.removeItem(CHAT_STORAGE_KEY)
   }
 
   const forgetKey = async () => {
