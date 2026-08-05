@@ -289,7 +289,9 @@ reconciliation* — is the entire reason the language exists.
 
 The **Database** tab lists the seeded source bases (schema \`public\`) and the
 tables the last run created (schema \`run\`). You can also run raw SQL against
-either. The database is in-memory: reloading the page reseeds it.
+either, import a CSV as a new source base, and reset the database back to the
+seed data. The database persists in your browser (IndexedDB), so imported
+tables and run outputs survive page reloads.
 
 | Base | Used by |
 |---|---|

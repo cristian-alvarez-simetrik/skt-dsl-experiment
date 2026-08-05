@@ -4,17 +4,33 @@ import { SEED_SQL } from "./seed"
 
 let dbPromise: Promise<PGlite> | null = null
 
-/** In-memory PGlite, seeded once per page load — every session starts from
- *  the same deterministic data. */
+/** PGlite persisted in IndexedDB — imported tables and run outputs survive
+ *  page reloads. The seed runs only when the database is empty (first visit
+ *  or after resetDb). */
 export function getDb(): Promise<PGlite> {
   if (!dbPromise) {
     dbPromise = (async () => {
-      const db = new PGlite()
-      await db.exec(SEED_SQL)
+      const db = new PGlite("idb://simetrik-playground", { relaxedDurability: true })
+      const tables = await db.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`,
+      )
+      if (Number(tables.rows[0]?.n ?? 0) === 0) await db.exec(SEED_SQL)
       return db
     })()
   }
   return dbPromise
+}
+
+/** Drop everything (source bases, imported tables, run outputs) and reseed. */
+export async function resetDb(): Promise<void> {
+  const db = await getDb()
+  await db.exec(`
+    DROP SCHEMA IF EXISTS run CASCADE;
+    DROP SCHEMA public CASCADE;
+    CREATE SCHEMA public;
+  `)
+  await db.exec(SEED_SQL)
 }
 
 function toColType(pgType: string): ColType {

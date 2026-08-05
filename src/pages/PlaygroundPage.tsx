@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, CircleCheck, Database, FilePlus2, Loader2, Pencil, Play, Sparkles, Trash2, TriangleAlert, Upload } from "lucide-react"
+import { AlertCircle, CircleCheck, Database, FilePlus2, Loader2, Pencil, Play, RotateCcw, Sparkles, Trash2, TriangleAlert, Upload } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import ChatPanel from "@/components/ChatPanel"
 import { DataGrid } from "@/components/DataGrid"
@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { AgentApi, AgentApiRef, RunResultSummary } from "@/lib/ai/agent-api"
-import { getBaseSchemas, getDb, listTables, previewTable, runQuery } from "@/lib/db/client"
+import { getBaseSchemas, getDb, listTables, previewTable, resetDb, runQuery } from "@/lib/db/client"
 import { createTableFromCsv, parseCsvFile, sanitizeIdentifier, type CsvDraft } from "@/lib/db/import-csv"
 import {
   createDocument,
@@ -624,6 +624,21 @@ function DatabasePanel() {
     onError: (e) => setDraftError((e as Error).message),
   })
 
+  const [confirmReset, setConfirmReset] = useState(false)
+  const resetMutation = useMutation({
+    mutationFn: resetDb,
+    onSuccess: () => {
+      setConfirmReset(false)
+      setSelected(null)
+      setDraft(null)
+      setDraftError(null)
+      sqlMutation.reset()
+      queryClient.invalidateQueries({ queryKey: ["tables"] })
+      queryClient.invalidateQueries({ queryKey: ["baseSchemas"] })
+      queryClient.invalidateQueries({ queryKey: ["preview"] })
+    },
+  })
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* ── top: tables + data ── */}
@@ -683,6 +698,30 @@ function DatabasePanel() {
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="size-3.5" /> Import CSV
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "mt-1 h-7 w-full text-xs text-muted-foreground",
+                confirmReset && "text-destructive hover:text-destructive",
+              )}
+              disabled={resetMutation.isPending}
+              onClick={() => {
+                if (!confirmReset) {
+                  setConfirmReset(true)
+                  return
+                }
+                resetMutation.mutate()
+              }}
+              onBlur={() => setConfirmReset(false)}
+            >
+              {resetMutation.isPending ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="size-3.5" />
+              )}
+              {confirmReset ? "Really reset all data?" : "Reset database"}
             </Button>
           </div>
         </div>
