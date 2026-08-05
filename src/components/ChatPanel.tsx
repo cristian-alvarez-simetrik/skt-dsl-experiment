@@ -41,9 +41,34 @@ import { createChatTransport } from "@/lib/ai/transport"
 import { cn } from "@/lib/utils"
 
 // In-memory conversation store: survives closing/reopening the panel within
-// the same page load. The database itself is reseeded per load, so persisting
-// chats across reloads would reference state that no longer exists.
+// the same page load.
 let savedMessages: UIMessage[] = []
+
+// Human-readable activity labels for tool calls, so the chat reads as what
+// the agent is doing rather than internal tool names.
+const TOOL_LABELS: Record<string, { doing: string; done: string }> = {
+  get_document: { doing: "Reading the document", done: "Read the document" },
+  set_document: { doing: "Editing the document", done: "Edited the document" },
+  get_compilation: { doing: "Checking compilation", done: "Checked compilation" },
+  run_document: { doing: "Running the document", done: "Ran the document" },
+  get_run_results: { doing: "Reading the run results", done: "Read the run results" },
+  query_database: { doing: "Querying the database", done: "Queried the database" },
+  list_tables: { doing: "Listing the tables", done: "Listed the tables" },
+  read_documentation: { doing: "Reading the language reference", done: "Read the language reference" },
+  list_documents: { doing: "Listing the documents", done: "Listed the documents" },
+  create_document: { doing: "Creating a document", done: "Created a document" },
+  open_document: { doing: "Opening a document", done: "Opened a document" },
+}
+
+/** Short context pulled from the tool input: the SQL, the doc name, … */
+function toolDetail(name: string, input: unknown): string | null {
+  if (typeof input !== "object" || input === null) return null
+  const i = input as Record<string, unknown>
+  if (name === "query_database" && typeof i.sql === "string") return i.sql.replace(/\s+/g, " ")
+  if (name === "create_document" && typeof i.name === "string") return `“${i.name}”`
+  if (name === "open_document" && typeof i.ref === "string") return `“${i.ref}”`
+  return null
+}
 
 export default function ChatPanel({
   agentApiRef,
@@ -376,12 +401,22 @@ function ToolCallRow({ part }: { part: ToolPart }) {
   const name = part.type.replace(/^tool-/, "")
   const failed = part.state === "output-error"
   const done = part.state === "output-available"
+  const labels = TOOL_LABELS[name]
+  const fallback = name.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase())
+  const label = labels ? (done ? labels.done : labels.doing) : fallback
+  const detail = toolDetail(name, part.input)
   return (
     <details className="group rounded-md border bg-muted/20 text-xs">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1.5 select-none [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
-        <span className="font-mono">{name}</span>
-        <span className="ml-auto">
+        <span className="shrink-0">
+          {label}
+          {!done && !failed && "…"}
+        </span>
+        {detail && (
+          <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{detail}</span>
+        )}
+        <span className="ml-auto pl-1.5">
           {failed ? (
             <CircleAlert className="size-3.5 text-destructive" />
           ) : done ? (
@@ -392,6 +427,7 @@ function ToolCallRow({ part }: { part: ToolPart }) {
         </span>
       </summary>
       <div className="space-y-2 border-t px-2 py-2">
+        <div className="font-mono text-[10px] text-muted-foreground">{name}</div>
         {part.input != null && (
           <ToolJson label="input" value={part.input} />
         )}
